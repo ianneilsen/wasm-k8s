@@ -1,0 +1,101 @@
+# Pod Security Standards for the OpenFang namespace
+#
+# This manifest configures Pod Security Admission (PSA) using namespace labels.
+# PodSecurityPolicy (PSP) is removed as of Kubernetes v1.25. The modern
+# replacement is Pod Security Admission, which uses namespace labels to enforce
+# Pod Security Standards at three levels: privileged, baseline, restricted.
+#
+# OpenFang uses the "restricted" profile -- the most restrictive level -- which
+# requires:
+#   - Running as non-root
+#   - Dropping all capabilities
+#   - Disallowing privilege escalation
+#   - Disallowing host namespaces (hostNetwork, hostPID, hostIPC)
+#   - Disallowing host ports
+#   - Disallowing host path volumes
+#   - Requiring a seccomp profile (RuntimeDefault or Localhost)
+#   - Restricting volume types to safe set
+#   - Restricting seccomp profiles
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openfang
+  labels:
+    # Enforce the restricted Pod Security Standard.
+    # Pods that do not meet the restricted profile will be REJECTED.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+
+    # Audit mode logs violations to the audit log without rejecting them.
+    # Using restricted here as well for comprehensive audit coverage.
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+
+    # Warn mode displays warnings to the user submitting the pod spec.
+    # Useful during migration to catch issues before enforce takes effect.
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+
+    # Standard Kubernetes labels
+    kubernetes.io/metadata.name: openfang
+    app.kubernetes.io/part-of: openfang
+    app.kubernetes.io/managed-by: security-team
+
+  annotations:
+    # Documentation annotations
+    description: "Namespace for OpenFang Agent Operating System workloads"
+    security-review-date: "2026-02-27"
+    security-review-status: "approved"
+
+---
+# Example pod spec demonstrating compliance with the restricted profile.
+# This is provided as a reference -- not intended for direct deployment.
+#
+# apiVersion: v1
+# kind: Pod
+# metadata:
+#   name: openfang-example
+#   namespace: openfang
+# spec:
+#   serviceAccountName: openfang
+#   automountServiceAccountToken: false
+#   securityContext:
+#     runAsNonRoot: true
+#     runAsUser: 65534
+#     runAsGroup: 65534
+#     fsGroup: 65534
+#     seccompProfile:
+#       type: RuntimeDefault
+#   containers:
+#     - name: openfang
+#       image: ghcr.io/rightnow-ai/openfang:v1.0.0
+#       securityContext:
+#         allowPrivilegeEscalation: false
+#         readOnlyRootFilesystem: true
+#         capabilities:
+#           drop:
+#             - ALL
+#       ports:
+#         - containerPort: 4200
+#           protocol: TCP
+#           name: dashboard
+#       resources:
+#         requests:
+#           cpu: 250m
+#           memory: 256Mi
+#         limits:
+#           cpu: "2"
+#           memory: 2Gi
+#       volumeMounts:
+#         - name: tmp
+#           mountPath: /tmp
+#         - name: wasm-cache
+#           mountPath: /var/lib/openfang/wasm-cache
+#   volumes:
+#     - name: tmp
+#       emptyDir:
+#         sizeLimit: 64Mi
+#     - name: wasm-cache
+#       emptyDir:
+#         sizeLimit: 256Mi

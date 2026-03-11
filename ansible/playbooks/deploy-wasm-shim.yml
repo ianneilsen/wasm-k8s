@@ -1,0 +1,35 @@
+---
+- name: Deploy WASM shim to Kubernetes nodes
+  hosts: k8s_nodes
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Validate target nodes are running containerd
+      ansible.builtin.command:
+        cmd: containerd --version
+      register: containerd_version
+      changed_when: false
+      failed_when: containerd_version.rc != 0
+
+    - name: Display containerd version
+      ansible.builtin.debug:
+        msg: "containerd version: {{ containerd_version.stdout }}"
+
+  roles:
+    - role: wasm-shim
+
+  post_tasks:
+    - name: Verify shim binary is executable
+      ansible.builtin.stat:
+        path: "{{ wasm_shim_install_dir }}/{{ wasm_shim_binary_name }}"
+      register: shim_binary_stat
+      failed_when: not shim_binary_stat.stat.exists or not shim_binary_stat.stat.executable
+
+    - name: Display deployment summary
+      ansible.builtin.debug:
+        msg: |
+          WASM shim deployment complete on {{ inventory_hostname }}
+          Shim: {{ wasm_shim_binary_name }} v{{ wasm_shim_version }}
+          Path: {{ wasm_shim_install_dir }}/{{ wasm_shim_binary_name }}
+          RuntimeClass: {{ wasm_runtime_class_name }}

@@ -1,0 +1,7 @@
+# Managed by Ansible - WASM shim runtime configuration
+# Shim: {{ wasm_shim_binary_name }} v{{ wasm_shim_version }}
+
+[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.{{ wasm_runtime_handler }}]
+  runtime_type = "io.containerd.{{ wasm_runtime_handler }}.v1"
+  [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.{{ wasm_runtime_handler }}.options]
+    BinaryName = "{{ wasm_shim_install_dir }}/{{ wasm_shim_binary_name }}"

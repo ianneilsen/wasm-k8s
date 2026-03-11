@@ -1,0 +1,161 @@
+# NetworkPolicy for OpenFang namespace
+# Implements default-deny with explicit allow rules for required traffic flows.
+#
+# Required traffic:
+#   Ingress: Dashboard (4200) from ingress controller, metrics (9090) from monitoring
+#   Egress:  DNS (53), external HTTPS (443) for AI APIs and tool endpoints
+---
+# 1. Default deny all ingress and egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: openfang
+  labels:
+    app.kubernetes.io/part-of: openfang
+    app.kubernetes.io/managed-by: security-team
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+# 2. Allow DNS egress (required for all pods to resolve service names)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: openfang
+  labels:
+    app.kubernetes.io/part-of: openfang
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+---
+# 3. Allow ingress to OpenFang dashboard (port 4200) from the ingress controller
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dashboard-ingress
+  namespace: openfang
+  labels:
+    app.kubernetes.io/part-of: openfang
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openfang
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 4200
+
+---
+# 4. Allow ingress for Prometheus metrics scraping
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metrics-ingress
+  namespace: openfang
+  labels:
+    app.kubernetes.io/part-of: openfang
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openfang
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
+
+---
+# 5. Allow HTTPS egress for external AI APIs and tool endpoints
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-https-egress
+  namespace: openfang
+  labels:
+    app.kubernetes.io/part-of: openfang
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openfang
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Egress
+  egress:
+    # Allow HTTPS egress to any external endpoint.
+    # For stricter control, replace 0.0.0.0/0 with specific CIDR ranges
+    # for your AI provider IPs, or use a service mesh egress gateway.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              # Exclude private RFC1918 ranges to prevent lateral movement
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+
+---
+# 6. Emergency kill switch (apply manually during incident response)
+# Uncomment and apply to immediately cut all egress except DNS.
+#
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: emergency-killswitch
+#   namespace: openfang
+# spec:
+#   podSelector: {}
+#   policyTypes:
+#     - Egress
+#   egress:
+#     - to:
+#         - namespaceSelector:
+#             matchLabels:
+#               kubernetes.io/metadata.name: kube-system
+#           podSelector:
+#             matchLabels:
+#               k8s-app: kube-dns
+#       ports:
+#         - protocol: UDP
+#           port: 53

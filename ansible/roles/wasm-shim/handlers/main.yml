@@ -1,0 +1,17 @@
+---
+- name: Restart containerd
+  ansible.builtin.systemd:
+    name: containerd
+    state: restarted
+    daemon_reload: true
+  listen: "restart containerd"
+
+- name: Wait for containerd to be ready
+  ansible.builtin.command:
+    cmd: ctr --connect-timeout 10s version
+  register: containerd_ready
+  retries: 6
+  delay: 5
+  until: containerd_ready.rc == 0
+  changed_when: false
+  listen: "restart containerd"

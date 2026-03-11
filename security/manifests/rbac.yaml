@@ -1,0 +1,170 @@
+# RBAC configuration for OpenFang
+#
+# Principle of least privilege: OpenFang should have the absolute minimum
+# Kubernetes API permissions required for operation. In most deployments,
+# OpenFang does not need any Kubernetes API access, so the ServiceAccount
+# token is not automounted.
+#
+# If OpenFang agents need to interact with Kubernetes resources (e.g., for
+# infrastructure automation), create narrowly scoped Roles and RoleBindings
+# as shown in the optional sections below.
+---
+# 1. Dedicated ServiceAccount for OpenFang
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openfang
+  namespace: openfang
+  labels:
+    app.kubernetes.io/name: openfang
+    app.kubernetes.io/component: server
+    app.kubernetes.io/part-of: openfang
+    app.kubernetes.io/managed-by: security-team
+# Do not automount the service account token.
+# This prevents the pod from accessing the Kubernetes API unless explicitly needed.
+automountServiceAccountToken: false
+
+---
+# 2. Role with minimal permissions
+#
+# This Role grants read-only access to ConfigMaps and Secrets within the
+# openfang namespace only. This is the baseline if OpenFang needs to read
+# its own configuration from Kubernetes resources.
+#
+# If OpenFang does NOT need Kubernetes API access, do not create this Role
+# or RoleBinding, and leave automountServiceAccountToken: false.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: openfang-reader
+  namespace: openfang
+  labels:
+    app.kubernetes.io/name: openfang
+    app.kubernetes.io/component: rbac
+    app.kubernetes.io/part-of: openfang
+rules:
+  # Allow reading ConfigMaps for application configuration
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch"]
+    # Optionally restrict to specific ConfigMap names:
+    # resourceNames: ["openfang-config", "openfang-agents"]
+
+  # Allow reading Secrets for API keys and credentials
+  # NOTE: Prefer mounting secrets as volumes over reading via the API.
+  # Remove this rule if secrets are injected via volume mounts or
+  # external-secrets operator.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+    # IMPORTANT: Restrict to specific secret names to prevent
+    # the ServiceAccount from reading other secrets in the namespace.
+    resourceNames:
+      - "openfang-api-keys"
+      - "openfang-tls"
+
+---
+# 3. RoleBinding -- binds the Role to the ServiceAccount
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openfang-reader-binding
+  namespace: openfang
+  labels:
+    app.kubernetes.io/name: openfang
+    app.kubernetes.io/component: rbac
+    app.kubernetes.io/part-of: openfang
+subjects:
+  - kind: ServiceAccount
+    name: openfang
+    namespace: openfang
+roleRef:
+  kind: Role
+  name: openfang-reader
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# 4. NetworkPolicy admin Role (for operations team)
+#
+# Allows the operations team to manage NetworkPolicies in the openfang namespace
+# (e.g., applying the emergency kill switch).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: openfang-netpol-admin
+  namespace: openfang
+  labels:
+    app.kubernetes.io/name: openfang
+    app.kubernetes.io/component: rbac
+    app.kubernetes.io/part-of: openfang
+rules:
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+---
+# 5. RoleBinding for NetworkPolicy admin
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openfang-netpol-admin-binding
+  namespace: openfang
+  labels:
+    app.kubernetes.io/name: openfang
+    app.kubernetes.io/component: rbac
+    app.kubernetes.io/part-of: openfang
+subjects:
+  - kind: Group
+    name: openfang-ops
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: openfang-netpol-admin
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# 6. ClusterRole for viewing OpenFang pods (read-only, cluster-wide visibility)
+#
+# This is useful for monitoring teams that need to see pod status across namespaces.
+# It grants NO write permissions.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openfang-viewer
+  labels:
+    app.kubernetes.io/name: openfang
+    app.kubernetes.io/component: rbac
+    app.kubernetes.io/part-of: openfang
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+
+---
+# 7. ClusterRoleBinding scoped to the openfang namespace via subjects
+#
+# NOTE: ClusterRoleBindings grant permissions cluster-wide. If you only need
+# namespace-scoped access, use a RoleBinding instead. This is provided for
+# monitoring teams that may need cross-namespace visibility.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openfang-viewer-binding
+  labels:
+    app.kubernetes.io/name: openfang
+    app.kubernetes.io/component: rbac
+    app.kubernetes.io/part-of: openfang
+subjects:
+  - kind: Group
+    name: openfang-viewers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: openfang-viewer
+  apiGroup: rbac.authorization.k8s.io

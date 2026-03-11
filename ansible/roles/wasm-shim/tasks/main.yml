@@ -1,0 +1,241 @@
+---
+# ------------------------------------------------------------------
+# 1. Prerequisites
+# ------------------------------------------------------------------
+- name: Install required packages
+  ansible.builtin.apt:
+    name:
+      - curl
+      - tar
+      - ca-certificates
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == "Debian"
+
+- name: Install required packages (RHEL)
+  ansible.builtin.yum:
+    name:
+      - curl
+      - tar
+      - ca-certificates
+    state: present
+  when: ansible_os_family == "RedHat"
+
+# ------------------------------------------------------------------
+# 2. Download and install the WASM shim
+# ------------------------------------------------------------------
+- name: Create temporary download directory
+  ansible.builtin.file:
+    path: "{{ wasm_tmp_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Check if shim binary already exists
+  ansible.builtin.stat:
+    path: "{{ wasm_shim_install_dir }}/{{ wasm_shim_binary_name }}"
+  register: existing_shim
+
+- name: Get installed shim version (if present)
+  ansible.builtin.command:
+    cmd: "{{ wasm_shim_install_dir }}/{{ wasm_shim_binary_name }} --version"
+  register: installed_shim_version
+  changed_when: false
+  failed_when: false
+  when: existing_shim.stat.exists
+
+- name: Determine if shim needs install or upgrade
+  ansible.builtin.set_fact:
+    wasm_shim_needs_install: >-
+      {{
+        not existing_shim.stat.exists
+        or (installed_shim_version.stdout is defined
+            and wasm_shim_version not in installed_shim_version.stdout)
+      }}
+
+- name: Download WASM shim archive
+  ansible.builtin.get_url:
+    url: "{{ wasm_shim_download_url }}"
+    dest: "{{ wasm_tmp_dir }}/wasm-shim.tar.gz"
+    mode: "0644"
+    timeout: 120
+  when: wasm_shim_needs_install | bool
+
+- name: Extract shim binary from archive
+  ansible.builtin.unarchive:
+    src: "{{ wasm_tmp_dir }}/wasm-shim.tar.gz"
+    dest: "{{ wasm_tmp_dir }}"
+    remote_src: true
+  when: wasm_shim_needs_install | bool
+
+- name: Install shim binary
+  ansible.builtin.copy:
+    src: "{{ wasm_tmp_dir }}/{{ wasm_shim_binary_name }}"
+    dest: "{{ wasm_shim_install_dir }}/{{ wasm_shim_binary_name }}"
+    mode: "0755"
+    owner: root
+    group: root
+    remote_src: true
+  when: wasm_shim_needs_install | bool
+  notify: "restart containerd"
+
+# ------------------------------------------------------------------
+# 3. Configure containerd for the WASM shim
+# ------------------------------------------------------------------
+- name: Ensure containerd config directory exists
+  ansible.builtin.file:
+    path: "{{ containerd_config_dir }}"
+    state: directory
+    mode: "0755"
+    owner: root
+    group: root
+
+- name: Deploy containerd WASM shim config (config.d import method)
+  when: containerd_use_config_imports | bool
+  block:
+    - name: Create containerd conf.d directory
+      ansible.builtin.file:
+        path: "{{ containerd_config_dir }}/conf.d"
+        state: directory
+        mode: "0755"
+        owner: root
+        group: root
+
+    - name: Write WASM shim containerd config snippet
+      ansible.builtin.template:
+        src: containerd-wasm-config.toml.j2
+        dest: "{{ containerd_wasm_snippet_file }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: "restart containerd"
+
+- name: Deploy containerd WASM shim config (patch main config)
+  when: not (containerd_use_config_imports | bool)
+  block:
+    - name: Check if wasmtime runtime already configured in containerd
+      ansible.builtin.command:
+        cmd: grep -c 'containerd-shim-wasmtime-v1' {{ containerd_config_file }}
+      register: wasm_config_check
+      changed_when: false
+      failed_when: false
+
+    - name: Backup existing containerd config
+      ansible.builtin.copy:
+        src: "{{ containerd_config_file }}"
+        dest: "{{ containerd_config_file }}.bak.{{ ansible_date_time.iso8601_basic_short }}"
+        remote_src: true
+        mode: "0644"
+      when: wasm_config_check.stdout | default('0') | int == 0
+
+    - name: Generate WASM containerd config snippet
+      ansible.builtin.template:
+        src: containerd-wasm-config.toml.j2
+        dest: "{{ containerd_config_dir }}/wasm-shim-snippet.toml"
+        owner: root
+        group: root
+        mode: "0644"
+      register: wasm_snippet_rendered
+
+    - name: Append WASM config to containerd config
+      ansible.builtin.blockinfile:
+        path: "{{ containerd_config_file }}"
+        marker: "# {mark} ANSIBLE MANAGED - WASM SHIM CONFIG"
+        block: "{{ lookup('template', 'containerd-wasm-config.toml.j2') }}"
+        create: false
+      notify: "restart containerd"
+
+# Flush handlers so containerd is restarted before we apply K8s resources
+- name: Flush handlers
+  ansible.builtin.meta: flush_handlers
+
+# ------------------------------------------------------------------
+# 4. Create Kubernetes RuntimeClass
+# ------------------------------------------------------------------
+- name: Template RuntimeClass manifest
+  ansible.builtin.template:
+    src: wasm-runtimeclass.yml.j2
+    dest: "{{ wasm_tmp_dir }}/wasm-runtimeclass.yml"
+    mode: "0644"
+
+- name: Apply RuntimeClass to cluster
+  ansible.builtin.command:
+    cmd: kubectl apply -f {{ wasm_tmp_dir }}/wasm-runtimeclass.yml
+  register: runtimeclass_result
+  changed_when: "'created' in runtimeclass_result.stdout or 'configured' in runtimeclass_result.stdout"
+  run_once: true
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  become: false
+
+- name: Display RuntimeClass status
+  ansible.builtin.debug:
+    msg: "{{ runtimeclass_result.stdout }}"
+  run_once: true
+
+# ------------------------------------------------------------------
+# 5. Optional test workload
+# ------------------------------------------------------------------
+- name: Deploy test WASM workload
+  when: wasm_deploy_test_workload | bool
+  run_once: true
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  become: false
+  block:
+    - name: Ensure test namespace exists
+      ansible.builtin.command:
+        cmd: kubectl create namespace {{ wasm_test_namespace }} --dry-run=client -o yaml
+      register: ns_manifest
+      changed_when: false
+
+    - name: Apply test namespace
+      ansible.builtin.command:
+        cmd: kubectl apply -f -
+        stdin: "{{ ns_manifest.stdout }}"
+      changed_when: "'created' in ns_result.stdout"
+      register: ns_result
+      failed_when: ns_result.rc != 0
+
+    - name: Template test workload manifest
+      ansible.builtin.template:
+        src: test-wasm-workload.yml.j2
+        dest: "{{ wasm_tmp_dir }}/test-wasm-workload.yml"
+        mode: "0644"
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+
+    - name: Apply test workload
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ wasm_tmp_dir }}/test-wasm-workload.yml
+      register: test_workload_result
+      changed_when: "'created' in test_workload_result.stdout or 'configured' in test_workload_result.stdout"
+
+    - name: Wait for test pod to complete
+      ansible.builtin.command:
+        cmd: >-
+          kubectl wait --for=condition=Ready pod/wasm-test-pod
+          -n {{ wasm_test_namespace }} --timeout=120s
+      register: test_wait_result
+      changed_when: false
+      failed_when: false
+
+    - name: Retrieve test pod logs
+      ansible.builtin.command:
+        cmd: kubectl logs wasm-test-pod -n {{ wasm_test_namespace }}
+      register: test_logs
+      changed_when: false
+      failed_when: false
+
+    - name: Display test results
+      ansible.builtin.debug:
+        msg: |
+          Test pod status: {{ test_wait_result.stdout | default('unknown') }}
+          Test pod logs:
+          {{ test_logs.stdout | default('no logs available') }}
+
+# ------------------------------------------------------------------
+# 6. Cleanup
+# ------------------------------------------------------------------
+- name: Remove temporary download directory
+  ansible.builtin.file:
+    path: "{{ wasm_tmp_dir }}"
+    state: absent
+  when: wasm_cleanup_download_artifacts | bool

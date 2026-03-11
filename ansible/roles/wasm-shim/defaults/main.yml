@@ -1,0 +1,38 @@
+---
+# Shim version and source
+wasm_shim_version: "0.7.0"
+wasm_shim_repo: "https://github.com/containerd/runwasi"
+wasm_shim_download_url: >-
+  {{ wasm_shim_repo }}/releases/download/containerd-shim-wasmtime/v{{ wasm_shim_version }}/containerd-shim-wasmtime-v1-linux-{{ wasm_shim_arch }}.tar.gz
+
+# Architecture mapping (ansible_architecture -> release artifact name)
+wasm_shim_arch_map:
+  x86_64: "x86_64"
+  aarch64: "aarch64"
+wasm_shim_arch: "{{ wasm_shim_arch_map[ansible_architecture] | default('x86_64') }}"
+
+# Binary details
+wasm_shim_binary_name: "containerd-shim-wasmtime-v1"
+wasm_shim_install_dir: "/usr/local/bin"
+
+# Containerd configuration
+containerd_config_dir: "/etc/containerd"
+containerd_config_file: "{{ containerd_config_dir }}/config.toml"
+containerd_wasm_snippet_file: "{{ containerd_config_dir }}/conf.d/wasm-shim.toml"
+# Set to true to use config.d import pattern; false to patch main config.toml directly
+containerd_use_config_imports: false
+
+# RuntimeClass
+wasm_runtime_class_name: "wasmtime"
+wasm_runtime_handler: "wasmtime"
+
+# Test workload
+wasm_deploy_test_workload: false
+wasm_test_namespace: "wasm-test"
+wasm_test_image: "ghcr.io/containerd/runwasi/wasi-demo-app:latest"
+
+# Cleanup control
+wasm_cleanup_download_artifacts: true
+
+# Temporary directory for downloads
+wasm_tmp_dir: "/tmp/wasm-shim-install"

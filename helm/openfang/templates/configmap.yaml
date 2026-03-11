@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "openfang.fullname" . }}
+  labels:
+    {{- include "openfang.labels" . | nindent 4 }}
+data:
+  OPENFANG_LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+  OPENFANG_DATA_DIR: "/data"
+  OPENFANG_PORT: {{ .Values.service.targetPort | quote }}

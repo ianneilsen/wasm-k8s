@@ -1,0 +1,44 @@
+# =============================================================================
+# OpenFang K8s Node Infrastructure - Example Variable Values
+# =============================================================================
+# Copy this file to terraform.tfvars and update values for your environment:
+#   cp terraform.tfvars.example terraform.tfvars
+# =============================================================================
+
+# --- General ---
+environment  = "dev"
+cluster_name = "openfang-dev"
+
+# --- AWS ---
+aws_region = "us-east-1"
+az_count   = 3
+
+# --- Networking ---
+vpc_cidr             = "10.0.0.0/16"
+public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
+private_subnet_cidrs = ["10.0.10.0/24", "10.0.11.0/24", "10.0.12.0/24"]
+
+# --- Compute ---
+# Leave ami_id empty to auto-discover the latest OpenFang AMI built by Packer
+ami_id                     = ""
+instance_type              = "t3.large"
+key_pair_name              = "my-k8s-keypair"
+root_volume_size_gb        = 50
+enable_detailed_monitoring = true
+
+# --- Auto Scaling ---
+desired_node_count = 3
+min_node_count     = 1
+max_node_count     = 10
+
+# --- Kubernetes Cluster Join ---
+# Provide these values to have nodes automatically join a K8s cluster at boot.
+# Leave empty to skip auto-join (manual kubeadm join required).
+k8s_api_endpoint = ""
+k8s_join_token   = ""
+k8s_ca_cert_hash = ""
+
+# --- Access Control ---
+# CIDR blocks allowed to SSH to worker nodes. Keep empty for no direct SSH
+# (use SSM Session Manager instead).
+allowed_ssh_cidrs = []

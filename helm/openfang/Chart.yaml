@@ -1,0 +1,17 @@
+apiVersion: v2
+name: openfang
+description: A Helm chart for deploying OpenFang - an open-source Agent Operating System built in Rust
+type: application
+version: 0.1.0
+appVersion: "latest"
+keywords:
+  - openfang
+  - ai-agents
+  - wasm
+  - rust
+home: https://openfang.sh
+sources:
+  - https://github.com/RightNow-AI/openfang
+maintainers:
+  - name: RightNow-AI
+    url: https://github.com/RightNow-AI

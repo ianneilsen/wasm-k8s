@@ -1,0 +1,105 @@
+# Resource Quota and LimitRange for the OpenFang namespace
+#
+# These constraints prevent resource exhaustion from the openfang namespace
+# and ensure all pods have appropriate resource bounds.
+#
+# Sizing rationale:
+#   - OpenFang compiles to a ~32MB binary with moderate base memory usage.
+#   - Agent execution and WASM workloads can spike CPU and memory.
+#   - Typical deployment: 1-3 replicas for HA.
+#   - Quotas are sized for a small-to-medium deployment. Adjust for your scale.
+---
+# 1. ResourceQuota -- namespace-level aggregate resource limits
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: openfang-quota
+  namespace: openfang
+  labels:
+    app.kubernetes.io/part-of: openfang
+    app.kubernetes.io/managed-by: security-team
+spec:
+  hard:
+    # Compute resource limits (aggregate across all pods in namespace)
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+
+    # Ephemeral storage limits
+    requests.ephemeral-storage: 2Gi
+    limits.ephemeral-storage: 4Gi
+
+    # Object count limits to prevent runaway resource creation
+    pods: "10"
+    services: "5"
+    secrets: "20"
+    configmaps: "20"
+    persistentvolumeclaims: "5"
+    replicationcontrollers: "0"
+
+    # Restrict service types -- no NodePort or LoadBalancer in this namespace
+    # (traffic should flow through the ingress controller)
+    services.nodeports: "0"
+    services.loadbalancers: "0"
+
+---
+# 2. LimitRange -- per-container defaults and constraints
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: openfang-limits
+  namespace: openfang
+  labels:
+    app.kubernetes.io/part-of: openfang
+    app.kubernetes.io/managed-by: security-team
+spec:
+  limits:
+    # Container-level constraints
+    - type: Container
+
+      # Default limits applied when a container does not specify its own.
+      # These prevent unbounded resource consumption from misconfigured pods.
+      default:
+        cpu: "1"
+        memory: 1Gi
+        ephemeral-storage: 512Mi
+
+      # Default requests applied when a container does not specify its own.
+      defaultRequest:
+        cpu: 250m
+        memory: 256Mi
+        ephemeral-storage: 128Mi
+
+      # Maximum limits any single container can request.
+      max:
+        cpu: "4"
+        memory: 4Gi
+        ephemeral-storage: 1Gi
+
+      # Minimum limits any single container must request.
+      # Prevents scheduling of trivially small containers that waste overhead.
+      min:
+        cpu: 50m
+        memory: 64Mi
+        ephemeral-storage: 16Mi
+
+      # Maximum ratio of limit to request.
+      # A ratio of 4 means limits can be at most 4x the request.
+      # This prevents extreme overcommit that could lead to OOMKills.
+      maxLimitRequestRatio:
+        cpu: "4"
+        memory: "4"
+
+    # Pod-level constraints (aggregate of all containers in a pod)
+    - type: Pod
+      max:
+        cpu: "6"
+        memory: 8Gi
+
+    # PVC size constraints
+    - type: PersistentVolumeClaim
+      max:
+        storage: 10Gi
+      min:
+        storage: 1Gi
